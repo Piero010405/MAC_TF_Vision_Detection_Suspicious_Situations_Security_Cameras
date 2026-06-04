@@ -5,10 +5,14 @@ Dashboard interactivo para el prototipo de clasificación de imágenes.
 
 Permite:
 1. Cargar una imagen desde el dispositivo.
-2. Seleccionar una imagen del conjunto de prueba del dataset.
+2. Seleccionar una imagen de demostración incluida en el repositorio.
 3. Procesar la imagen con Sobel + PCA.
 4. Clasificarla con el modelo final exportado.
-5. Visualizar métricas, matriz de confusión y resultados experimentales.
+5. Visualizar métricas, matriz de confusión, experimentos y pipeline matemático.
+
+Nota para deploy:
+La galería usa la carpeta demo_images/, por lo que funciona en Streamlit Cloud
+sin depender de rutas locales como D:/Personal/... ni del dataset completo.
 """
 
 import json
@@ -32,6 +36,15 @@ from src.preprocessing import (
 )
 from src.features import extract_features
 from src.classifier import predict_one
+
+
+# ============================================================
+# Rutas para demo en Streamlit Cloud
+# ============================================================
+
+ROOT_DIR = Path(__file__).resolve().parent
+DEMO_IMAGES_DIR = ROOT_DIR / "demo_images"
+VALID_DEMO_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp"}
 
 
 # ============================================================
@@ -109,6 +122,14 @@ st.markdown(
         border-radius: 10px;
         color: #F2F2F2;
     }
+
+    .info-box {
+        background-color: #151923;
+        border-left: 6px solid #3B82F6;
+        padding: 1rem;
+        border-radius: 10px;
+        color: #F2F2F2;
+    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -116,13 +137,15 @@ st.markdown(
 
 
 # ============================================================
-# Funciones auxiliares
+# Funciones auxiliares: carga de artefactos
 # ============================================================
 
 @st.cache_resource
 def load_model():
     """
-    Carga el modelo exportado.
+    Carga el modelo exportado desde models/modelo_sobel_pca.joblib.
+
+    Se usa cache_resource para no cargar el .joblib en cada interacción.
     """
     return load_model_bundle(MODEL_PATH)
 
@@ -130,7 +153,7 @@ def load_model():
 @st.cache_data
 def load_metrics():
     """
-    Carga métricas del modelo final.
+    Carga las métricas del modelo final desde outputs/metricas.json.
     """
     if not METRICS_PATH.exists():
         return None
@@ -142,7 +165,10 @@ def load_metrics():
 @st.cache_data
 def load_results():
     """
-    Carga resultados de prueba del modelo final.
+    Carga resultados de prueba desde outputs/resultados_prueba.csv.
+
+    Este archivo se muestra solo como evidencia tabular. La galería de imágenes
+    para deploy NO depende de estas rutas, sino de demo_images/.
     """
     if not RESULTS_PATH.exists():
         return None
@@ -153,7 +179,7 @@ def load_results():
 @st.cache_data
 def load_experiments_summary():
     """
-    Carga resumen de experimentos si existe.
+    Carga el resumen de experimentos si existe.
     """
     experiments_path = OUTPUTS_DIR / "experiments" / "experiments_summary.csv"
 
@@ -163,9 +189,52 @@ def load_experiments_summary():
     return pd.read_csv(experiments_path)
 
 
+@st.cache_data
+def load_demo_images() -> pd.DataFrame:
+    """
+    Carga imágenes de demostración desde demo_images/.
+
+    Estructura esperada:
+        demo_images/Normal/
+        demo_images/Revision/
+
+    Esta galería es apta para Streamlit Cloud porque usa rutas relativas
+    dentro del repositorio, no rutas locales del equipo.
+    """
+
+    records = []
+
+    class_folders = {
+        "Normal": "Normal",
+        "Revision": "Requiere revisión humana",
+    }
+
+    for folder_name, class_name in class_folders.items():
+        folder_path = DEMO_IMAGES_DIR / folder_name
+
+        if not folder_path.exists():
+            continue
+
+        for image_path in sorted(folder_path.iterdir()):
+            if image_path.is_file() and image_path.suffix.lower() in VALID_DEMO_EXTENSIONS:
+                records.append(
+                    {
+                        "image_path": str(image_path),
+                        "file_name": image_path.name,
+                        "real_class": class_name,
+                        "folder": folder_name,
+                    }
+                )
+
+    return pd.DataFrame(records)
+
+
 def safe_dataframe(df: pd.DataFrame):
     """
     Muestra un DataFrame evitando errores de serialización Arrow.
+
+    Streamlit puede fallar cuando una misma columna mezcla strings, enteros,
+    floats y booleanos. Por eso convertimos todo a texto antes de mostrar.
     """
     df_to_show = df.copy()
 
@@ -175,9 +244,20 @@ def safe_dataframe(df: pd.DataFrame):
     st.dataframe(df_to_show)
 
 
+# ============================================================
+# Funciones auxiliares: inferencia
+# ============================================================
+
 def predict_image_array(image, model_bundle: dict) -> dict:
     """
     Ejecuta el pipeline completo sobre una imagen ya cargada como arreglo NumPy.
+
+    Pipeline:
+        1. Preprocesamiento: escala de grises, resize y suavizado.
+        2. Extracción de características Sobel.
+        3. Estandarización con StandardScaler si aplica.
+        4. Proyección al espacio PCA.
+        5. Clasificación mediante el clasificador configurado.
     """
 
     gray_processed = preprocess_image(image)
@@ -227,16 +307,30 @@ def predict_uploaded_image(uploaded_file, model_bundle: dict) -> dict:
 
 def predict_dataset_image(image_path: str, model_bundle: dict) -> dict:
     """
-    Ejecuta el pipeline completo para una imagen seleccionada de la galería.
+    Ejecuta el pipeline completo para una imagen seleccionada desde demo_images/.
+
+    load_image_from_path usa OpenCV, por lo que carga en BGR. Para visualizar
+    en Streamlit se convierte a RGB, pero para el pipeline se mantiene el arreglo
+    cargado originalmente.
     """
 
-    image = load_image_from_path(image_path)
-    result = predict_image_array(image, model_bundle)
-    result["image_rgb"] = image
-    result["source"] = "dataset"
+    image_bgr = load_image_from_path(image_path)
+    result = predict_image_array(image_bgr, model_bundle)
+
+    if len(image_bgr.shape) == 3:
+        image_rgb = image_bgr[:, :, ::-1]
+    else:
+        image_rgb = image_bgr
+
+    result["image_rgb"] = image_rgb
+    result["source"] = "demo"
 
     return result
 
+
+# ============================================================
+# Componentes visuales
+# ============================================================
 
 def render_prediction_result(prediction: dict):
     """
@@ -330,69 +424,59 @@ def render_image_pipeline(result: dict):
 
 def render_dataset_gallery(model_bundle: dict):
     """
-    Permite seleccionar imágenes del conjunto de prueba.
+    Permite seleccionar imágenes de demostración incluidas en el repositorio.
+
+    Esta función NO depende de outputs/resultados_prueba.csv ni de rutas absolutas.
+    Lee imágenes desde:
+        demo_images/Normal
+        demo_images/Revision
     """
 
-    results_df = load_results()
+    demo_df = load_demo_images()
 
-    if results_df is None:
-        st.warning("No se encontró `outputs/resultados_prueba.csv`.")
+    if demo_df.empty:
+        st.warning(
+            "No se encontraron imágenes en `demo_images/`. "
+            "Crea las carpetas `demo_images/Normal` y `demo_images/Revision` "
+            "con algunas imágenes para la demo."
+        )
         return
 
-    df = results_df.copy()
-
-    if "image_path" not in df.columns:
-        st.warning("El archivo de resultados no contiene la columna image_path.")
-        return
-
-    df = df[df["image_path"].apply(lambda x: Path(str(x)).exists())].copy()
-
-    if df.empty:
-        st.warning("No se encontraron imágenes válidas para mostrar en la galería.")
-        return
-
-    st.markdown("### Galería de imágenes del conjunto de prueba")
+    st.markdown("### Galería de imágenes de demostración")
 
     st.markdown(
         """
         <div class="small-muted">
-        Estas imágenes provienen del conjunto de prueba generado durante la evaluación.
-        Sirven para demostrar el funcionamiento del pipeline sin cargar archivos externos.
+        Estas imágenes están incluidas dentro del repositorio en la carpeta
+        <strong>demo_images/</strong>. Esto permite que la demo funcione tanto
+        localmente como en Streamlit Cloud, sin depender del dataset completo ni
+        de rutas locales del equipo.
         </div>
         """,
         unsafe_allow_html=True,
     )
 
-    filter_col1, filter_col2, filter_col3 = st.columns(3)
+    filter_col1, filter_col2 = st.columns(2)
 
     with filter_col1:
         class_filter = st.selectbox(
-            "Filtrar por clase real",
+            "Filtrar por clase esperada",
             ["Todas", "Normal", "Requiere revisión humana"],
         )
 
     with filter_col2:
-        result_filter = st.selectbox(
-            "Filtrar por resultado",
-            ["Todos", "Aciertos", "Errores"],
-        )
-
-    with filter_col3:
         n_gallery = st.slider(
-            "Cantidad de imágenes en galería",
-            min_value=10,
-            max_value=50,
-            value=30,
+            "Cantidad de imágenes disponibles en selector",
+            min_value=5,
+            max_value=min(50, len(demo_df)),
+            value=min(30, len(demo_df)),
             step=5,
         )
 
+    df = demo_df.copy()
+
     if class_filter != "Todas":
         df = df[df["real_class"] == class_filter]
-
-    if result_filter == "Aciertos":
-        df = df[df["correct"].astype(str).str.lower().isin(["true", "1"])]
-    elif result_filter == "Errores":
-        df = df[~df["correct"].astype(str).str.lower().isin(["true", "1"])]
 
     if df.empty:
         st.warning("No hay imágenes con los filtros seleccionados.")
@@ -406,17 +490,10 @@ def render_dataset_gallery(model_bundle: dict):
     options = []
 
     for idx, row in gallery_df.iterrows():
-        real_class = row.get("real_class", "Sin clase real")
-        predicted_class = row.get("predicted_class", "Sin predicción")
-        correct = row.get("correct", "")
-
-        status = "Correcto" if str(correct).lower() in ["true", "1"] else "Error"
-
         label = (
-            f"{idx + 1:02d} | Real: {real_class} | "
-            f"Predicho: {predicted_class} | {status}"
+            f"{idx + 1:02d} | Clase esperada: {row['real_class']} | "
+            f"Archivo: {row['file_name']}"
         )
-
         options.append(label)
 
     selected_label = st.selectbox(
@@ -433,21 +510,15 @@ def render_dataset_gallery(model_bundle: dict):
     info_df = pd.DataFrame(
         [
             {
-                "Campo": "Clase real",
+                "Campo": "Clase esperada",
                 "Valor": selected_row.get("real_class", ""),
             },
             {
-                "Campo": "Predicción registrada",
-                "Valor": selected_row.get("predicted_class", ""),
+                "Campo": "Archivo",
+                "Valor": selected_row.get("file_name", ""),
             },
             {
-                "Campo": "Resultado en evaluación",
-                "Valor": "Correcto"
-                if str(selected_row.get("correct")).lower() in ["true", "1"]
-                else "Error",
-            },
-            {
-                "Campo": "Ruta",
+                "Campo": "Ruta interna",
                 "Valor": selected_path,
             },
         ]
@@ -460,6 +531,22 @@ def render_dataset_gallery(model_bundle: dict):
     render_image_pipeline(result)
     st.divider()
     render_prediction_result(result["prediction"])
+
+    st.markdown("### Comparación rápida")
+
+    predicted_class = result["prediction"].get("predicted_class")
+    expected_class = selected_row.get("real_class")
+
+    if predicted_class == expected_class:
+        st.success(
+            f"La predicción coincide con la clase esperada: **{expected_class}**."
+        )
+    else:
+        st.warning(
+            f"La predicción fue **{predicted_class}**, pero la clase esperada era "
+            f"**{expected_class}**. Esto puede ocurrir porque el modelo trabaja con "
+            f"patrones visuales de bordes y similitud en PCA, no con comprensión semántica."
+        )
 
 
 def render_upload_mode(model_bundle: dict):
@@ -527,7 +614,7 @@ def main():
     )
 
     # ========================================================
-    # TAB 1
+    # TAB 1: Clasificación
     # ========================================================
 
     with tab1:
@@ -537,7 +624,7 @@ def main():
             "Modo de prueba",
             [
                 "Subir imagen desde mi dispositivo",
-                "Usar galería del conjunto de prueba",
+                "Usar galería demo incluida en el repositorio",
             ],
             horizontal=True,
         )
@@ -558,7 +645,7 @@ def main():
         )
 
     # ========================================================
-    # TAB 2
+    # TAB 2: Métricas
     # ========================================================
 
     with tab2:
@@ -642,7 +729,7 @@ def main():
                 st.warning("No se encontró resultados_prueba.csv.")
 
     # ========================================================
-    # TAB 3
+    # TAB 3: Experimentos
     # ========================================================
 
     with tab3:
@@ -681,8 +768,8 @@ def main():
                 st.markdown("### Varianza explicada por PCA")
                 st.image(str(variance_graph))
 
-        # ========================================================
-    # TAB 4
+    # ========================================================
+    # TAB 4: Pipeline matemático
     # ========================================================
 
     with tab4:
