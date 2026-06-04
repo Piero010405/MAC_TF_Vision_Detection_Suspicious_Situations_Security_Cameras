@@ -21,12 +21,14 @@ from src.config import (
     RANDOM_STATE,
     PCA_RANDOM_STATE,
     SCALER_ENABLED,
+    CLASSIFIER_TYPE,
+    K_NEIGHBORS,
     CLASS_NAMES,
 )
 from src.dataset import load_selected_dataset
 from src.preprocessing import load_image_from_path, preprocess_image
 from src.features import extract_features
-from src.classifier import predict_batch_by_average_distance
+from src.classifier import predict_batch
 from src.evaluation import compute_metrics, save_metrics, plot_confusion_matrix
 from src.persistence import save_model_bundle
 
@@ -35,15 +37,33 @@ def build_feature_matrix(df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, list
     """
     Convierte imágenes en una matriz de características.
 
-    Pipeline:
-        imagen -> preprocesamiento -> gradiente configurado -> vector.
+    Pipeline por imagen:
+        1. Cargar imagen desde disco.
+        2. Convertir a escala de grises.
+        3. Redimensionar según config.yml.
+        4. Aplicar filtro gaussiano.
+        5. Extraer características con el operador configurado.
+        6. Aplanar la matriz de gradientes en un vector.
+
+    Retorna:
+        X:
+            Matriz de características con forma:
+            número de imágenes x número de características.
+
+        y:
+            Vector de etiquetas.
+
+        paths:
+            Lista de rutas de imágenes procesadas.
     """
 
     features_list = []
     labels = []
     paths = []
 
-    for _, row in df.iterrows():
+    total = len(df)
+
+    for index, (_, row) in enumerate(df.iterrows(), start=1):
         image_path = row["image_path"]
         label = int(row["label"])
 
@@ -55,6 +75,9 @@ def build_feature_matrix(df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, list
         labels.append(label)
         paths.append(image_path)
 
+        if index % 500 == 0 or index == total:
+            print(f"  Imágenes procesadas: {index}/{total}")
+
     X = np.vstack(features_list)
     y = np.array(labels)
 
@@ -64,7 +87,29 @@ def build_feature_matrix(df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, list
 def main() -> None:
     """
     Entrena y evalúa el prototipo:
-        Gradiente configurado + PCA + distancia euclidiana promedio.
+
+        Imagen
+          ↓
+        Preprocesamiento
+          ↓
+        Gradiente Sobel
+          ↓
+        Vector de características
+          ↓
+        StandardScaler
+          ↓
+        PCA
+          ↓
+        Clasificador configurado:
+            - average_distance
+            - knn
+
+    El modelo exportado incluye todos los objetos necesarios para inferencia:
+        - configuración,
+        - scaler,
+        - PCA,
+        - vectores PCA de referencia,
+        - etiquetas de referencia.
     """
 
     print("Cargando dataset seleccionado...")
@@ -78,7 +123,7 @@ def main() -> None:
 
     X, y, paths = build_feature_matrix(df)
 
-    print(f"Matriz X generada: {X.shape}")
+    print(f"\nMatriz X generada: {X.shape}")
     print(f"Vector y generado: {y.shape}")
 
     print("\nDividiendo train/test...")
@@ -128,9 +173,13 @@ def main() -> None:
 
     print(f"Varianza explicada acumulada: {explained_variance:.4f}")
 
-    print("\nClasificando con distancia euclidiana promedio...")
+    print("\nClasificando con el método configurado...")
+    print(f"Clasificador: {CLASSIFIER_TYPE}")
 
-    y_pred, prediction_details = predict_batch_by_average_distance(
+    if CLASSIFIER_TYPE == "knn":
+        print(f"k vecinos: {K_NEIGHBORS}")
+
+    y_pred, prediction_details = predict_batch(
         x_test_pca=X_test_pca,
         x_train_pca=X_train_pca,
         y_train=y_train,
@@ -148,6 +197,8 @@ def main() -> None:
     metrics["n_components_pca"] = int(n_components_real)
     metrics["explained_variance_ratio_sum"] = explained_variance
     metrics["scaler_enabled"] = SCALER_ENABLED
+    metrics["classifier_type"] = CLASSIFIER_TYPE
+    metrics["k_neighbors"] = K_NEIGHBORS if CLASSIFIER_TYPE == "knn" else None
     metrics["config_snapshot"] = CONFIG
 
     save_metrics(metrics, METRICS_PATH)
@@ -165,8 +216,12 @@ def main() -> None:
                 "real_class": CLASS_NAMES[int(real)],
                 "predicted_label": int(pred),
                 "predicted_class": CLASS_NAMES[int(pred)],
-                "distance_normal": detail["distance_normal"],
-                "distance_revision": detail["distance_revision"],
+                "distance_normal": detail.get("distance_normal"),
+                "distance_revision": detail.get("distance_revision"),
+                "classifier": detail.get("classifier"),
+                "knn_normal_votes": detail.get("knn_normal_votes"),
+                "knn_revision_votes": detail.get("knn_revision_votes"),
+                "k_neighbors": detail.get("k_neighbors"),
                 "correct": int(real) == int(pred),
             }
         )
@@ -189,6 +244,8 @@ def main() -> None:
         "n_components": n_components_real,
         "original_feature_dim": int(X.shape[1]),
         "explained_variance_ratio_sum": explained_variance,
+        "classifier_type": CLASSIFIER_TYPE,
+        "k_neighbors": K_NEIGHBORS if CLASSIFIER_TYPE == "knn" else None,
     }
 
     save_model_bundle(model_bundle, MODEL_PATH)
@@ -203,6 +260,10 @@ def main() -> None:
     print(f"Accuracy: {metrics['accuracy']:.4f}")
     print(f"Precisión revisión: {metrics['precision_revision']:.4f}")
     print(f"Sensibilidad revisión: {metrics['recall_revision']:.4f}")
+    print(f"Clasificador: {metrics['classifier_type']}")
+
+    if metrics["classifier_type"] == "knn":
+        print(f"k vecinos: {metrics['k_neighbors']}")
 
 
 if __name__ == "__main__":

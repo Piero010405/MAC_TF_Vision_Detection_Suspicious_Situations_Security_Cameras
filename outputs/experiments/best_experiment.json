@@ -1,0 +1,19 @@
+{
+    "experiment_id": "EXP_002_random_pca100_knn3",
+    "split_strategy": "random",
+    "classifier_type": "knn",
+    "k_neighbors": 3,
+    "pca_components": 100,
+    "explained_variance": 0.7306138277053833,
+    "accuracy": 0.9375,
+    "precision_revision": 0.9411764705882353,
+    "recall_revision": 0.9333333333333333,
+    "n_train": 2800,
+    "n_test": 1200,
+    "n_train_groups": 654,
+    "n_test_groups": 423,
+    "metrics_path": "D:\\Personal\\11VO CICLO (dlc)\\MAC_TF_Vision_Detection_Suspicious_Situations_Security_Cameras\\outputs\\experiments\\EXP_002_random_pca100_knn3\\metrics.json",
+    "results_path": "D:\\Personal\\11VO CICLO (dlc)\\MAC_TF_Vision_Detection_Suspicious_Situations_Security_Cameras\\outputs\\experiments\\EXP_002_random_pca100_knn3\\results.csv",
+    "confusion_matrix_path": "D:\\Personal\\11VO CICLO (dlc)\\MAC_TF_Vision_Detection_Suspicious_Situations_Security_Cameras\\outputs\\experiments\\EXP_002_random_pca100_knn3\\confusion_matrix.png",
+    "model_path": "D:\\Personal\\11VO CICLO (dlc)\\MAC_TF_Vision_Detection_Suspicious_Situations_Security_Cameras\\outputs\\experiments\\EXP_002_random_pca100_knn3\\model_bundle.joblib"
+}

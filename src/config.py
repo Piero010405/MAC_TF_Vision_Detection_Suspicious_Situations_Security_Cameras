@@ -7,29 +7,11 @@ from typing import Any
 import yaml
 
 
-# ============================================================
-# Rutas base
-# ============================================================
-
 ROOT_DIR = Path(__file__).resolve().parents[1]
 CONFIG_PATH = ROOT_DIR / "config.yml"
 
 
 def load_yaml_config(config_path: Path = CONFIG_PATH) -> dict[str, Any]:
-    """
-    Carga la configuración general del proyecto desde config.yml.
-
-    Este archivo centraliza parámetros como:
-        - rutas del dataset,
-        - tamaño de imagen,
-        - número de componentes PCA,
-        - clases utilizadas,
-        - archivos de salida.
-
-    Ventaja:
-        Permite modificar el comportamiento del sistema sin tocar código fuente.
-    """
-
     if not config_path.exists():
         raise FileNotFoundError(f"No se encontró el archivo de configuración: {config_path}")
 
@@ -51,9 +33,17 @@ CONFIG = load_yaml_config()
 
 KAGGLE_DATASET = CONFIG["dataset"]["kaggle_dataset"]
 
+DATASET_LOCAL_PATH_RAW = CONFIG["dataset"].get("local_path", "")
+
+if DATASET_LOCAL_PATH_RAW:
+    DATASET_LOCAL_PATH = Path(DATASET_LOCAL_PATH_RAW)
+else:
+    DATASET_LOCAL_PATH = None
+
 DATA_DIR = ROOT_DIR / "data"
 
 SELECTED_DATA_DIR = ROOT_DIR / CONFIG["dataset"]["selected_dir"]
+SELECTED_METADATA_PATH = SELECTED_DATA_DIR / CONFIG["dataset"]["selected_metadata_file"]
 
 NORMAL_DIR = SELECTED_DATA_DIR / CONFIG["dataset"]["folders"]["normal"]
 REVISION_DIR = SELECTED_DATA_DIR / CONFIG["dataset"]["folders"]["revision"]
@@ -86,8 +76,6 @@ VALID_IMAGE_EXTENSIONS = {
 
 IMAGE_WIDTH = int(CONFIG["preprocessing"]["image_size"]["width"])
 IMAGE_HEIGHT = int(CONFIG["preprocessing"]["image_size"]["height"])
-
-# OpenCV usa formato (width, height) en cv2.resize.
 IMAGE_SIZE = (IMAGE_WIDTH, IMAGE_HEIGHT)
 
 GAUSSIAN_BLUR_ENABLED = bool(CONFIG["preprocessing"]["gaussian_blur"]["enabled"])
@@ -123,6 +111,26 @@ SCALER_ENABLED = bool(CONFIG["training"]["scaler"]["enabled"])
 N_COMPONENTS = int(CONFIG["training"]["pca"]["n_components"])
 PCA_RANDOM_STATE = int(CONFIG["training"]["pca"]["random_state"])
 
+CLASSIFIER_TYPE = CONFIG["training"]["classifier"]["type"].lower()
+K_NEIGHBORS = int(CONFIG["training"]["classifier"]["k_neighbors"])
+
+SUPPORTED_CLASSIFIERS = {"average_distance", "knn"}
+
+if CLASSIFIER_TYPE not in SUPPORTED_CLASSIFIERS:
+    raise ValueError(
+        f"Clasificador no soportado: {CLASSIFIER_TYPE}. "
+        f"Opciones válidas: {SUPPORTED_CLASSIFIERS}"
+    )
+
+
+# ============================================================
+# Experimentos
+# ============================================================
+
+EXPERIMENTS_CONFIG = CONFIG.get("experiments", {})
+EXPERIMENT_RUNS = EXPERIMENTS_CONFIG.get("runs", [])
+EXPERIMENT_SELECTION_METRIC = EXPERIMENTS_CONFIG.get("selection_metric", "recall_revision")
+
 
 # ============================================================
 # Archivos de salida
@@ -135,3 +143,7 @@ MODEL_PATH = MODELS_DIR / CONFIG["paths"]["model_file"]
 METRICS_PATH = OUTPUTS_DIR / CONFIG["paths"]["metrics_file"]
 RESULTS_PATH = OUTPUTS_DIR / CONFIG["paths"]["results_file"]
 CONFUSION_MATRIX_PATH = OUTPUTS_DIR / CONFIG["paths"]["confusion_matrix_file"]
+
+EXPERIMENTS_DIR = OUTPUTS_DIR / "experiments"
+EXPERIMENTS_SUMMARY_PATH = EXPERIMENTS_DIR / "experiments_summary.csv"
+BEST_EXPERIMENT_PATH = EXPERIMENTS_DIR / "best_experiment.json"

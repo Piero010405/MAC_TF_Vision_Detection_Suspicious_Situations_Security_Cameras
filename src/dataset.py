@@ -1,6 +1,7 @@
 """
 Dataset handling module.
 """
+import re
 import random
 import shutil
 from pathlib import Path
@@ -13,16 +14,11 @@ from src.config import (
     LABEL_NORMAL,
     LABEL_REVISION,
     CLASS_NAMES,
+    SELECTED_METADATA_PATH,
 )
 
 
 def find_images_recursively(base_path: str | Path) -> list[Path]:
-    """
-    Busca imágenes de forma recursiva dentro de una carpeta.
-
-    Esto permite encontrar imágenes aunque el dataset tenga subcarpetas.
-    """
-
     base_path = Path(base_path)
 
     image_paths = [
@@ -34,39 +30,60 @@ def find_images_recursively(base_path: str | Path) -> list[Path]:
     return image_paths
 
 
-def infer_binary_label_from_path(image_path: Path) -> int | None:
-    """
-    Infere la etiqueta binaria desde la ruta de la imagen.
-
-    Reglas:
-        - Si la ruta contiene 'normal', etiqueta Normal.
-        - Si la ruta contiene alguna clase configurada como anomalía,
-          etiqueta Requiere revisión humana.
-        - Si no coincide, se ignora.
-    """
-
+def infer_source_class_from_path(image_path: Path) -> str | None:
     parts_text = " ".join(part.lower() for part in image_path.parts)
 
     if "normal" in parts_text:
-        return LABEL_NORMAL
+        return "normal"
 
     for class_name in REVISION_SOURCE_CLASSES:
         if class_name in parts_text:
-            return LABEL_REVISION
+            return class_name
 
     return None
 
 
+def infer_binary_label_from_path(image_path: Path) -> int | None:
+    source_class = infer_source_class_from_path(image_path)
+
+    if source_class is None:
+        return None
+
+    if source_class == "normal":
+        return LABEL_NORMAL
+
+    return LABEL_REVISION
+
+
+def infer_group_id_from_path(image_path: Path) -> str:
+    """
+    Intenta obtener un identificador de grupo/video desde la ruta.
+
+    Como el dataset proviene de frames extraídos de videos, muchas imágenes
+    pueden ser muy parecidas si pertenecen al mismo video. Este group_id
+    permite hacer splits más estrictos para evitar que frames del mismo video
+    caigan simultáneamente en train y test.
+
+    Estrategia:
+        1. Se usa el nombre del archivo sin extensión.
+        2. Se eliminan sufijos numéricos típicos de frames.
+        3. Se combina con la carpeta padre para reducir ambigüedad.
+    """
+
+    parent = image_path.parent.name.lower()
+    stem = image_path.stem.lower()
+
+    # Remueve patrones finales tipo _0001, -0001, frame_0001, etc.
+    cleaned = re.sub(r"([_\- ]?frame)?[_\- ]?\d+$", "", stem)
+    cleaned = re.sub(r"[_\- ]+$", "", cleaned)
+
+    if not cleaned:
+        cleaned = stem
+
+    return f"{parent}__{cleaned}"
+
+
 def build_image_index(dataset_path: str | Path) -> pd.DataFrame:
-    """
-    Construye un índice de imágenes válidas.
-
-    Retorna columnas:
-        - image_path
-        - label
-        - class_name
-    """
-
     image_paths = find_images_recursively(dataset_path)
     records = []
 
@@ -76,11 +93,17 @@ def build_image_index(dataset_path: str | Path) -> pd.DataFrame:
         if label is None:
             continue
 
+        source_class = infer_source_class_from_path(image_path)
+        group_id = infer_group_id_from_path(image_path)
+
         records.append(
             {
+                "original_path": str(image_path),
                 "image_path": str(image_path),
                 "label": label,
                 "class_name": CLASS_NAMES[label],
+                "source_class": source_class,
+                "group_id": group_id,
             }
         )
 
@@ -93,12 +116,6 @@ def select_balanced_sample(
     n_revision: int,
     random_state: int,
 ) -> pd.DataFrame:
-    """
-    Selecciona una muestra balanceada.
-
-    Si no hay suficientes imágenes para una clase, usa las disponibles.
-    """
-
     random.seed(random_state)
 
     df_normal = df[df["label"] == LABEL_NORMAL].copy()
@@ -124,10 +141,12 @@ def select_balanced_sample(
 
 def copy_selected_images(sample_df: pd.DataFrame, normal_dir: Path, revision_dir: Path) -> None:
     """
-    Copia la muestra seleccionada a:
+    Copia imágenes seleccionadas y guarda metadata trazable.
 
+    Genera:
         data/selected/Normal
         data/selected/Revision
+        data/selected/selected_metadata.csv
     """
 
     normal_dir.mkdir(parents=True, exist_ok=True)
@@ -142,6 +161,8 @@ def copy_selected_images(sample_df: pd.DataFrame, normal_dir: Path, revision_dir
         LABEL_NORMAL: 0,
         LABEL_REVISION: 0,
     }
+
+    metadata_records = []
 
     for _, row in sample_df.iterrows():
         source_path = Path(row["image_path"])
@@ -160,11 +181,45 @@ def copy_selected_images(sample_df: pd.DataFrame, normal_dir: Path, revision_dir
 
         shutil.copy2(source_path, target_path)
 
+        metadata_records.append(
+            {
+                "image_path": str(target_path),
+                "original_path": row.get("original_path", str(source_path)),
+                "label": label,
+                "class_name": CLASS_NAMES[label],
+                "source_class": row.get("source_class", None),
+                "group_id": row.get("group_id", infer_group_id_from_path(source_path)),
+            }
+        )
+
+    metadata_df = pd.DataFrame(metadata_records)
+    SELECTED_METADATA_PATH.parent.mkdir(parents=True, exist_ok=True)
+    metadata_df.to_csv(SELECTED_METADATA_PATH, index=False, encoding="utf-8-sig")
+
 
 def load_selected_dataset(selected_data_dir: Path) -> pd.DataFrame:
     """
-    Carga el dataset ya preparado desde data/selected.
+    Carga el dataset seleccionado.
+
+    Prioridad:
+        1. Si existe selected_metadata.csv, lo usa.
+        2. Si no existe, reconstruye información básica desde carpetas.
     """
+
+    if SELECTED_METADATA_PATH.exists():
+        df = pd.read_csv(SELECTED_METADATA_PATH)
+
+        required = {"image_path", "label", "class_name"}
+
+        if not required.issubset(set(df.columns)):
+            raise ValueError(
+                f"El archivo {SELECTED_METADATA_PATH} no tiene las columnas requeridas: {required}"
+            )
+
+        if "group_id" not in df.columns:
+            df["group_id"] = df["image_path"].apply(lambda x: Path(x).stem)
+
+        return df
 
     records = []
 
@@ -176,8 +231,11 @@ def load_selected_dataset(selected_data_dir: Path) -> pd.DataFrame:
             records.append(
                 {
                     "image_path": str(image_path),
+                    "original_path": str(image_path),
                     "label": LABEL_NORMAL,
                     "class_name": CLASS_NAMES[LABEL_NORMAL],
+                    "source_class": "normal",
+                    "group_id": image_path.stem,
                 }
             )
 
@@ -186,8 +244,11 @@ def load_selected_dataset(selected_data_dir: Path) -> pd.DataFrame:
             records.append(
                 {
                     "image_path": str(image_path),
+                    "original_path": str(image_path),
                     "label": LABEL_REVISION,
                     "class_name": CLASS_NAMES[LABEL_REVISION],
+                    "source_class": "revision",
+                    "group_id": image_path.stem,
                 }
             )
 

@@ -13,15 +13,18 @@ project:
 dataset:
   kaggle_dataset: "odins0n/ucf-crime-dataset"
 
+  local_path: ""
+
   selected_dir: "data/selected"
+  selected_metadata_file: "selected_metadata.csv"
 
   folders:
     normal: "Normal"
     revision: "Revision"
 
   sample:
-    n_normal_images: 100
-    n_revision_images: 100
+    n_normal_images: 2000
+    n_revision_images: 2000
     random_state: 42
 
   labels:
@@ -70,7 +73,7 @@ features:
     normalize: true
 
 # ============================================================
-# Entrenamiento y evaluación
+# Entrenamiento final por defecto
 # ============================================================
 
 training:
@@ -81,8 +84,64 @@ training:
     enabled: true
 
   pca:
-    n_components: 20
+    n_components: 100
     random_state: 42
+
+  classifier:
+    type: "knn"
+    k_neighbors: 5
+
+# ============================================================
+# Experimentos trazables
+# ============================================================
+
+experiments:
+  enabled: true
+
+  selection_metric: "recall_revision"
+
+  runs:
+    - id: "EXP_001_random_pca50_knn5"
+      split_strategy: "random"
+      pca_components: 50
+      classifier_type: "knn"
+      k_neighbors: 5
+
+    - id: "EXP_002_random_pca100_knn3"
+      split_strategy: "random"
+      pca_components: 100
+      classifier_type: "knn"
+      k_neighbors: 3
+
+    - id: "EXP_003_random_pca100_knn5"
+      split_strategy: "random"
+      pca_components: 100
+      classifier_type: "knn"
+      k_neighbors: 5
+
+    - id: "EXP_004_random_pca100_knn7"
+      split_strategy: "random"
+      pca_components: 100
+      classifier_type: "knn"
+      k_neighbors: 7
+
+    - id: "EXP_005_random_pca150_knn5"
+      split_strategy: "random"
+      pca_components: 150
+      classifier_type: "knn"
+      k_neighbors: 5
+
+    - id: "EXP_006_group_pca100_knn5"
+      split_strategy: "group"
+      pca_components: 100
+      classifier_type: "knn"
+      k_neighbors: 5
+
+    - id: "EXP_007_group_pca150_knn5"
+      split_strategy: "group"
+      pca_components: 150
+      classifier_type: "knn"
+      k_neighbors: 5
 
 # ============================================================
 # Persistencia
