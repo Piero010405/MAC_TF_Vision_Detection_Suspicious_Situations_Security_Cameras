@@ -1,0 +1,19 @@
+.venv/
+__pycache__/
+*.pyc
+
+data/raw/
+data/selected/
+models/*.joblib
+outputs/*.csv
+outputs/*.json
+outputs/*.png
+
+.kaggle/
+.DS_Store
+
+# Mantener estructura
+!data/selected/Normal/.gitkeep
+!data/selected/Revision/.gitkeep
+!outputs/.gitkeep
+!models/.gitkeep

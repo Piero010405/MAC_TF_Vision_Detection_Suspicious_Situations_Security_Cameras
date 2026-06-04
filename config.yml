@@ -1,0 +1,98 @@
+# ============================================================
+# Configuración general del proyecto
+# ============================================================
+
+project:
+  name: "TF Vision Sospechosa"
+  description: "Prototipo académico de clasificación de imágenes con Sobel, PCA y distancia euclidiana."
+
+# ============================================================
+# Dataset
+# ============================================================
+
+dataset:
+  kaggle_dataset: "odins0n/ucf-crime-dataset"
+
+  selected_dir: "data/selected"
+
+  folders:
+    normal: "Normal"
+    revision: "Revision"
+
+  sample:
+    n_normal_images: 100
+    n_revision_images: 100
+    random_state: 42
+
+  labels:
+    normal: 0
+    revision: 1
+
+  class_names:
+    normal: "Normal"
+    revision: "Requiere revisión humana"
+
+  revision_source_classes:
+    - "assault"
+    - "burglary"
+    - "fighting"
+    - "robbery"
+
+  valid_image_extensions:
+    - ".jpg"
+    - ".jpeg"
+    - ".png"
+    - ".bmp"
+
+# ============================================================
+# Preprocesamiento de imágenes
+# ============================================================
+
+preprocessing:
+  image_size:
+    width: 64
+    height: 64
+
+  gaussian_blur:
+    enabled: true
+    kernel_size: 5
+    sigma: 0
+
+# ============================================================
+# Extracción de características
+# ============================================================
+
+features:
+  gradient_operator: "sobel"
+
+  sobel:
+    kernel_size: 3
+    normalize: true
+
+# ============================================================
+# Entrenamiento y evaluación
+# ============================================================
+
+training:
+  test_size: 0.30
+  random_state: 42
+
+  scaler:
+    enabled: true
+
+  pca:
+    n_components: 20
+    random_state: 42
+
+# ============================================================
+# Persistencia
+# ============================================================
+
+paths:
+  models_dir: "models"
+  outputs_dir: "outputs"
+
+  model_file: "modelo_sobel_pca.joblib"
+  metrics_file: "metricas.json"
+  results_file: "resultados_prueba.csv"
+  confusion_matrix_file: "matriz_confusion.png"
