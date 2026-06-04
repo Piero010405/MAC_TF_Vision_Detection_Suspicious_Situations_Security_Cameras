@@ -2,18 +2,13 @@
 __pycache__/
 *.pyc
 
-data/raw/
-data/selected/
-models/*.joblib
-outputs/*.csv
-outputs/*.json
-outputs/*.png
-
+data/
+.cache/
 .kaggle/
-.DS_Store
 
-# Mantener estructura
-!data/selected/Normal/.gitkeep
-!data/selected/Revision/.gitkeep
-!outputs/.gitkeep
-!models/.gitkeep
+# No subir carpetas individuales pesadas de experimentos
+outputs/experiments/EXP_*/
+
+# Archivos del sistema
+.DS_Store
+Thumbs.db
