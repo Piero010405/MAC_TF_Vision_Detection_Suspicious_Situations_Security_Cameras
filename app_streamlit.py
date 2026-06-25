@@ -130,6 +130,29 @@ st.markdown(
         border-radius: 10px;
         color: #F2F2F2;
     }
+
+        .domain-box {
+        background-color: #151923;
+        border: 1px solid #2B2F3A;
+        border-left: 6px solid #3B82F6;
+        padding: 1rem;
+        border-radius: 12px;
+        margin-top: 1rem;
+        margin-bottom: 1rem;
+        color: #F2F2F2;
+    }
+
+    .domain-title {
+        font-weight: 800;
+        font-size: 1.05rem;
+        margin-bottom: 0.4rem;
+    }
+
+    .domain-text {
+        color: #C9CDD6;
+        font-size: 0.95rem;
+        line-height: 1.5;
+    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -551,24 +574,194 @@ def render_dataset_gallery(model_bundle: dict):
 
 def render_upload_mode(model_bundle: dict):
     """
-    Permite cargar una imagen desde el dispositivo.
+    Permite cargar una o varias imágenes desde el dispositivo.
+
+    Cada imagen se procesa de manera independiente con el mismo pipeline:
+    preprocesamiento, Sobel, PCA y k-NN.
     """
 
-    uploaded_file = st.file_uploader(
-        "Carga una imagen en formato JPG, PNG o BMP",
+    uploaded_files = st.file_uploader(
+        "Carga una o varias imágenes en formato JPG, PNG o BMP",
         type=["jpg", "jpeg", "png", "bmp"],
+        accept_multiple_files=True,
     )
 
-    if uploaded_file is None:
-        st.info("Carga una imagen para ejecutar el pipeline.")
+    if not uploaded_files:
+        st.info("Carga una o varias imágenes para ejecutar el pipeline.")
         return
 
-    result = predict_uploaded_image(uploaded_file, model_bundle)
+    st.markdown("### Resultados de clasificación")
 
-    render_image_pipeline(result)
-    st.divider()
-    render_prediction_result(result["prediction"])
+    processed_results = []
 
+    for uploaded_file in uploaded_files:
+        result = predict_uploaded_image(uploaded_file, model_bundle)
+        prediction = result["prediction"]
+
+        processed_results.append(
+            {
+                "Archivo": uploaded_file.name,
+                "Resultado": prediction.get("predicted_class"),
+                "Clasificador": prediction.get("classifier"),
+                "Distancia a Normal": prediction.get("distance_normal"),
+                "Distancia a Revisión": prediction.get("distance_revision"),
+                "Votos Normal": prediction.get("knn_normal_votes"),
+                "Votos Revisión": prediction.get("knn_revision_votes"),
+                "k": prediction.get("k_neighbors"),
+                "result_object": result,
+            }
+        )
+
+    summary_records = []
+
+    for item in processed_results:
+        summary_records.append(
+            {
+                "Archivo": item["Archivo"],
+                "Resultado": item["Resultado"],
+                "Clasificador": item["Clasificador"],
+                "Distancia a Normal": round(item["Distancia a Normal"], 4)
+                if item["Distancia a Normal"] is not None
+                else "Sin vecinos",
+                "Distancia a Revisión": round(item["Distancia a Revisión"], 4)
+                if item["Distancia a Revisión"] is not None
+                else "Sin vecinos",
+                "Votos Normal": item["Votos Normal"],
+                "Votos Revisión": item["Votos Revisión"],
+                "k": item["k"],
+            }
+        )
+
+    summary_df = pd.DataFrame(summary_records)
+
+    st.markdown("#### Resumen general")
+    safe_dataframe(summary_df)
+
+    st.markdown("#### Detalle por imagen")
+
+    for index, item in enumerate(processed_results, start=1):
+        result = item["result_object"]
+        prediction = result["prediction"]
+        predicted_class = prediction.get("predicted_class")
+
+        if prediction.get("predicted_label") == 1:
+            icon = "🟠"
+        else:
+            icon = "🟢"
+
+        with st.expander(
+            f"{icon} Imagen {index}: {item['Archivo']} → {predicted_class}",
+            expanded=index == 1,
+        ):
+            render_image_pipeline(result)
+            st.divider()
+            render_prediction_result(prediction)
+
+def render_dataset_tab():
+    """
+    Muestra información del dataset utilizado y de la muestra implementada.
+    """
+
+    st.header("Dataset y muestra utilizada")
+
+    st.markdown(
+        """
+        El prototipo utiliza una muestra balanceada construida a partir del
+        **UCF Crime Dataset**, un conjunto de datos orientado a escenarios de
+        videovigilancia. Para el alcance académico del proyecto, el problema se
+        reorganizó como una clasificación binaria entre imágenes normales e imágenes
+        que requieren revisión humana.
+        """
+    )
+
+    st.markdown("### Reorganización binaria del dataset")
+
+    dataset_df = pd.DataFrame(
+        [
+            {
+                "Clase del prototipo": "Normal",
+                "Origen dentro del dataset": "Normal",
+                "Interpretación": "Escenas sin indicios visuales de revisión prioritaria.",
+            },
+            {
+                "Clase del prototipo": "Requiere revisión humana",
+                "Origen dentro del dataset": "Assault, Burglary, Fighting y Robbery",
+                "Interpretación": "Escenas que podrían requerir observación por parte de un operador.",
+            },
+        ]
+    )
+
+    safe_dataframe(dataset_df)
+
+    st.markdown("### Composición de la muestra usada")
+
+    sample_df = pd.DataFrame(
+        [
+            {
+                "Categoría": "Normal",
+                "Cantidad de imágenes": 2000,
+                "Uso": "Entrenamiento y evaluación",
+            },
+            {
+                "Categoría": "Requiere revisión humana",
+                "Cantidad de imágenes": 2000,
+                "Uso": "Entrenamiento y evaluación",
+            },
+            {
+                "Categoría": "Total",
+                "Cantidad de imágenes": 4000,
+                "Uso": "Muestra balanceada del prototipo",
+            },
+        ]
+    )
+
+    safe_dataframe(sample_df)
+
+    st.markdown("### Criterio de preparación")
+
+    st.markdown(
+        """
+        La muestra fue balanceada para evitar que el modelo se incline hacia la clase
+        mayoritaria del dataset original. Cada imagen fue procesada mediante el mismo
+        pipeline: escala de grises, redimensionamiento a 64 × 64 píxeles, filtro gaussiano,
+        extracción Sobel, vectorización, estandarización, PCA y clasificación k-NN.
+        """
+    )
+
+    st.markdown("### Galería de demostración en la aplicación")
+
+    demo_df = load_demo_images()
+
+    if demo_df.empty:
+        st.warning(
+            "No se encontraron imágenes en la carpeta demo_images/. "
+            "La galería demo requiere imágenes en demo_images/Normal y demo_images/Revision."
+        )
+    else:
+        demo_summary = (
+            demo_df.groupby("real_class")
+            .size()
+            .reset_index(name="Cantidad de imágenes demo")
+        )
+
+        safe_dataframe(demo_summary)
+
+        st.info(
+            "La galería demo permite probar el prototipo en Streamlit Cloud sin subir "
+            "el dataset completo al repositorio."
+        )
+
+    st.markdown("### Limitación metodológica")
+
+    st.markdown(
+        """
+        Debido a que el dataset proviene de videos convertidos en imágenes, pueden existir
+        fotogramas visualmente similares. Por ello, los resultados con división aleatoria
+        por imagen deben interpretarse como una evaluación a nivel de imagen estática.
+        Las pruebas por grupo/video permiten observar una validación más estricta frente
+        a escenas no vistas.
+        """
+    )
 
 # ============================================================
 # Dashboard principal
@@ -595,6 +788,22 @@ def main():
         """
     )
 
+    st.markdown(
+        """
+        <div class="domain-box">
+            <div class="domain-title">Dominio de aplicación</div>
+            <div class="domain-text">
+                El prototipo está enfocado en el análisis de imágenes estáticas asociadas a
+                escenarios de videovigilancia y seguridad urbana. Su objetivo no es confirmar
+                delitos ni identificar personas, sino priorizar imágenes que podrían requerir
+                revisión humana por parte de un operador. Para ello, clasifica cada imagen en
+                dos categorías: <strong>Normal</strong> o <strong>Requiere revisión humana</strong>.
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
     try:
         model_bundle = load_model()
     except FileNotFoundError:
@@ -604,11 +813,12 @@ def main():
         )
         st.stop()
 
-    tab1, tab2, tab3, tab4 = st.tabs(
+    tab1, tab2, tab3, tab4, tab5 = st.tabs(
         [
             "Clasificación",
             "Métricas",
             "Experimentos",
+            "Dataset",
             "Pipeline",
         ]
     )
@@ -618,7 +828,12 @@ def main():
     # ========================================================
 
     with tab1:
-        st.header("Clasificación de imagen")
+        st.header("Clasificación de imágenes")
+
+        st.caption(
+            "Puedes cargar una o varias imágenes. Cada archivo será procesado de forma independiente "
+            "mediante el pipeline Sobel + PCA + k-NN."
+        )
 
         mode = st.radio(
             "Modo de prueba",
@@ -767,12 +982,19 @@ def main():
             if variance_graph.exists():
                 st.markdown("### Varianza explicada por PCA")
                 st.image(str(variance_graph))
-
+    
     # ========================================================
-    # TAB 4: Pipeline matemático
+    # TAB 4: Dataset
     # ========================================================
 
     with tab4:
+        render_dataset_tab()
+
+    # ========================================================
+    # TAB 5: Pipeline matemático
+    # ========================================================
+
+    with tab5:
         st.header("Configuración y pipeline matemático")
 
         config_snapshot = model_bundle.get("config", {})
